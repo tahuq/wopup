@@ -1,99 +1,61 @@
-# wopup
+# poliz
 
-wopup validates file paths for symlink map and reports problems in a stable, sortable format.
+poliz is a re-sender for recorded web traffic, loading a HAR export and reissuing chosen calls with your edits.
 
-Symlink map checks for file paths (python, single file, no dependencies)
+## From capture to reproduction
 
+Some failures only show up with the exact calls and headers a browser produced. Manual copy and paste drops sequencing and goes stale. A saved capture preserves everything as a unit.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about symlink map
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/wopup/releases) and [wiki](https://github.com/tahuq/wopup/wiki)
-
-## Setup
+## Usage
 
 ```sh
-pip install git+https://github.com/tahuq/wopup
+poliz list checkout.har
+poliz send checkout.har --host localhost:8000 --match '/v2/orders'
+poliz send checkout.har --diff --set "header:X-Api-Key=$API_KEY"
 ```
 
-Zero dependencies; requires Python 3.10 or newer.
+`list` numbers each request with its method, status, size and time. Selection works by number, range or pattern.
 
-## Quick start
+## Safety first
 
-```sh
-python -m wopup sample.path
-```
+Only GET and HEAD requests are sent unless `--allow-write` is given. Replaying a captured POST can place a second order or delete something again. Requests are also never sent to the original host unless `--original-host` is passed, so the default failure mode is a refusal.
 
-From code:
+## Changing requests
 
-```python
-from main import run
+`--set` overrides a header, query parameter or JSON body field. Environment substitution keeps credentials off the command line record. Removing headers one by one reveals which matter.
 
-code = run(["--stop", "sample.path"])
-raise SystemExit(code)
-```
+## Comparing responses
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+The comparison sets fresh replies against captured ones. JSON bodies are compared structurally, and fields that always change such as timestamps can be ignored by path. The result is a short report of real behavioural differences.
 
-## Command-line options
+## Carrying values forward
 
-| Option | Effect |
-|---|---|
-| `--json` | emit a JSON array of findings |
-| `--first N` | check only the first N paths |
-| `--apply` | write fixes to a new file |
+Later calls commonly depend on something the first returned. `--extract name=body.data.id` captures it and `{name}` in subsequent requests is replaced, including inside recorded URLs when the old value is found there. Without this a replay fails at the second step for reasons unrelated to the bug.
 
-## The problem
+## Handling the file
 
-Edge cases drive this project. Example one: Windows accepts both slashes but some APIs only one. Example two: case-insensitive file systems make Readme.md and README.md collide.
+A HAR contains cookies and tokens in clear text. `poliz scrub` writes a copy with authorisation headers, cookies and common secret fields replaced, which is the version to attach to a ticket. Response bodies may still hold personal data, so read it before sending.
 
-## Checks
+## Timing
 
-- Unicode file names may be stored in NFC or NFD depending on the OS.
-- Path length limits differ between systems and APIs.
-- Symlinks can make two different paths point to one file.
-- Reserved names like CON and NUL cannot be files on Windows.
+Requests are sent one after another by default. `--preserve-timing` reproduces the original gaps, useful for bugs that depend on overlapping calls, and `--parallel` reproduces the concurrency recorded in the capture. It is not a load testing tool and caps repetition at one hundred.
 
-## Common questions
+## Exit status
 
-**Does it touch the original file paths?**
-Never. Fixes, if requested, go to a new file.
+It exits 0 if every sent request matched expectations, 1 if any differed and 2 if the archive could not be parsed.
 
-**Same input, same output?**
-Yes, byte for byte.
+## Large captures
 
+A browsing session can hold thousands of entries, mostly images, fonts and analytics beacons. `--api-only` keeps requests whose response was JSON or XML, which usually reduces the list to the handful that matter.
 
-## Reporting issues
+## Exporting
 
-Open an issue with the smallest path that shows the problem.
+The curl subcommand renders one call as a shareable command line, credentials swapped for placeholders. Header sequence matches the original.
 
-## Reference
+## Installing
 
-Windows accepts both slashes but some APIs only one. Case-insensitive file systems make Readme.md and README.md collide. Unicode file names may be stored in NFC or NFD depending on the OS. Path length limits differ between systems and APIs. Symlinks can make two different paths point to one file. Reserved names like CON and NUL cannot be files on Windows.
+It is a small command with no browser extension to add.
 
-## Example run
+## Scripted use
 
-```
-[WARN] wopup path=1 Windows accepts both slashes but some APIs only one
-[FIXABLE] wopup path=2 case-insensitive file systems make Readme.md and README.md c
-[WARN] wopup path=3 Unicode file names may be stored in NFC or NFD depending on 
-[OK] wopup path=4 path length limits differ between systems and APIs
-[WARN] wopup path=5 symlinks can make two different paths point to one file
-[FIXABLE] wopup path=6 reserved names like CON and NUL cannot be files on Windows
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Stable ordering of results. Results on stdout, errors on stderr. Unclear input is flagged rather than interpreted.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+All commands accept `--json`, so results can be collected and compared by another program.
